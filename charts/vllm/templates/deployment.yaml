@@ -80,6 +80,10 @@ spec:
         {{- with (include "vllm.podLabels" .) }}
         {{- . | nindent 8 }}
         {{- end }}
+      {{- with (include "vllm.podAnnotations" .) }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       {{- /* The pod itself lives in _pod.tpl, shared with the LWS leader and
              worker so the three cannot drift apart. */}}

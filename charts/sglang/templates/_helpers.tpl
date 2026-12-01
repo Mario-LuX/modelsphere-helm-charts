@@ -149,6 +149,14 @@
 {{- end -}}
 
 {{/*
+  The annotations every engine pod carries: podAnnotations, as given. Renders
+  nothing when there are none.
+*/}}
+{{- define "sglang.podAnnotations" -}}
+{{- with .Values.podAnnotations }}{{ toYaml . }}{{ end -}}
+{{- end -}}
+
+{{/*
   The labels every engine pod carries on top of the chart's own (app, role):
   podLabels, plus rdma-ib: "true" when rdma.enabled under lws.enabled -- the
   label rdma-injector keys off. A podLabels entry of the same name wins, so a hand-written one is

@@ -69,6 +69,10 @@ spec:
           {{- with (include "vllm.podLabels" .) }}
           {{- . | nindent 10 }}
           {{- end }}
+        {{- with (include "vllm.podAnnotations" .) }}
+        annotations:
+          {{- . | nindent 10 }}
+        {{- end }}
       spec:
         {{- include "vllm.podSpec" (dict "root" . "role" "leader") | nindent 8 }}
     workerTemplate:
@@ -79,6 +83,10 @@ spec:
           {{- with (include "vllm.podLabels" .) }}
           {{- . | nindent 10 }}
           {{- end }}
+        {{- with (include "vllm.podAnnotations" .) }}
+        annotations:
+          {{- . | nindent 10 }}
+        {{- end }}
       spec:
         {{- include "vllm.podSpec" (dict "root" . "role" "worker") | nindent 8 }}
 {{- end -}}

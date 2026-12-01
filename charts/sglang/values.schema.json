@@ -799,6 +799,7 @@
     "resources": { "type": "object" },
     "securityContext": { "type": "object" },
     "podLabels": { "type": "object" },
+    "podAnnotations": { "type": "object", "additionalProperties": { "type": "string" } },
     "nodeSelector": { "type": "object" },
     "affinity": { "type": "object" }
   }

@@ -67,6 +67,10 @@ spec:
         {{- with (include "sglang.podLabels" $root) }}
         {{- . | nindent 8 }}
         {{- end }}
+      {{- with (include "sglang.podAnnotations" $root) }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ $root.Values.terminationGracePeriodSeconds }}
       {{- if $root.Values.modelCheck.enabled }}

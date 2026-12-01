@@ -73,6 +73,10 @@ spec:
           {{- with (include "sglang.podLabels" .) }}
           {{- . | nindent 10 }}
           {{- end }}
+        {{- with (include "sglang.podAnnotations" .) }}
+        annotations:
+          {{- . | nindent 10 }}
+        {{- end }}
       spec:
         {{- include "sglang.podSpec" (dict "root" . "role" "leader") | nindent 8 }}
     workerTemplate:
@@ -83,6 +87,10 @@ spec:
           {{- with (include "sglang.podLabels" .) }}
           {{- . | nindent 10 }}
           {{- end }}
+        {{- with (include "sglang.podAnnotations" .) }}
+        annotations:
+          {{- . | nindent 10 }}
+        {{- end }}
       spec:
         {{- include "sglang.podSpec" (dict "root" . "role" "worker") | nindent 8 }}
 {{- end -}}

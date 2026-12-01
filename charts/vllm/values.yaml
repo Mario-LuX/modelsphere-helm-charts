@@ -1377,6 +1377,11 @@ securityContext: {}
 # be any use.
 podLabels: {}
 
+# Extra annotations on the pods, like podLabels: not on the Deployment or
+# LeaderWorkerSet object. For a scheduler or admission webhook that reads
+# annotations, e.g. a HAMi resource pool's `hami.io/resource-pool`.
+podAnnotations: {}
+
 # RDMA for multi-node (lws.enabled) on an InfiniBand fabric, as one switch. It
 # sets the three things an RDMA pod needs together, so none of them is left out:
 #
@@ -1514,6 +1519,7 @@ progressDeadlineSeconds: 7200
 # about rollback depth, not resources.
 revisionHistoryLimit: 10
 
+# The scheduler of every engine pod (empty: the cluster's default)
 schedulerName: ""
 
 # PriorityClass for every pod this chart makes.

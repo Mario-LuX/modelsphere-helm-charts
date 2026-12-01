@@ -166,6 +166,14 @@
 {{- end -}}
 
 {{/*
+  The annotations every engine pod carries: podAnnotations, as given. Renders
+  nothing when there are none.
+*/}}
+{{- define "vllm.podAnnotations" -}}
+{{- with .Values.podAnnotations }}{{ toYaml . }}{{ end -}}
+{{- end -}}
+
+{{/*
   The labels every engine pod carries on top of the chart's own (app, role):
   podLabels, plus rdma-ib: "true" when rdma.enabled under lws.enabled OR under
   pd's DisaggregatedSet shape -- the label rdma-injector keys off. A podLabels

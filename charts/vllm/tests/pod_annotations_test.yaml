@@ -1,0 +1,132 @@
+# podAnnotations go on every engine pod, in every shape the chart renders one:
+# the single Deployment, the LWS leader and worker (multi-node), the
+# DisaggregatedSet roles' leader and worker (pd), and the colocate Deployment.
+# Never on the object itself or on the pd router. Empty renders no annotations.
+suite: pod annotations
+release:
+  name: ci
+set:
+  modelRoute.nginx.outputConfigMap: ci/openresty-conf
+tests:
+  - it: renders no pod annotations by default
+    template: templates/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+
+  - it: puts podAnnotations on the single-node pod, not on the Deployment
+    template: templates/deployment.yaml
+    set:
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+        hami.io/compute-mode: whole
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+            hami.io/compute-mode: whole
+      - notExists:
+          path: metadata.annotations
+
+  - it: puts podAnnotations on the multi-node leader and worker pods
+    template: templates/lws.yaml
+    set:
+      lws.enabled: true
+      lws.size: 2
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+    asserts:
+      - equal:
+          path: spec.leaderWorkerTemplate.leaderTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+      - equal:
+          path: spec.leaderWorkerTemplate.workerTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+
+  - it: puts podAnnotations on both pd roles' leader and worker pods
+    template: templates/pd-ds.yaml
+    documentSelector:
+      path: kind
+      value: DisaggregatedSet
+    set:
+      pd.enabled: true
+      rdma.enabled: true
+      scaler.enabled: false
+      pd.prefill.gpus: "2"
+      pd.prefill.size: 2
+      pd.decode.gpus: "2"
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+    asserts:
+      - equal:
+          path: spec.roles[?(@.name == "prefill")].spec.leaderWorkerTemplate.leaderTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+      - equal:
+          path: spec.roles[?(@.name == "prefill")].spec.leaderWorkerTemplate.workerTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+      - equal:
+          path: spec.roles[?(@.name == "decode")].spec.leaderWorkerTemplate.leaderTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+      - equal:
+          path: spec.roles[?(@.name == "decode")].spec.leaderWorkerTemplate.workerTemplate.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+
+  - it: leaves the pd router pod without them
+    template: templates/pd-ds.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      pd.enabled: true
+      rdma.enabled: true
+      scaler.enabled: false
+      pd.prefill.gpus: "2"
+      pd.decode.gpus: "2"
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+
+  - it: puts podAnnotations on the colocate pd pod
+    template: templates/pd-colocate.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      pd.enabled: true
+      pd.colocate: true
+      scaler.enabled: false
+      pd.prefill.gpus: "2"
+      pd.decode.gpus: "2"
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            hami.io/resource-pool: system-whole-card
+
+  - it: leaves the mooncake master without them and on the default scheduler
+    template: templates/mc-master.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      localKVOffload.enabled: true
+      localKVOffload.backend: mooncakeStore
+      schedulerName: hami-scheduler
+      podAnnotations:
+        hami.io/resource-pool: system-whole-card
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+      - notExists:
+          path: spec.template.spec.schedulerName
