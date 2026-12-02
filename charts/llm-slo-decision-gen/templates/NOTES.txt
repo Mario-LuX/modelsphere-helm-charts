@@ -6,12 +6,7 @@ Service DNS: http://decision-gen.{{ .Release.Namespace }}.svc:{{ .Values.decisio
 Components:
 {{- if .Values.decisionGen.enabled }}
   decision-gen (replicaCount={{ .Values.decisionGen.replicas }})            http://decision-gen.{{ .Release.Namespace }}.svc:{{ .Values.decisionGen.service.port }}
-  {{- if .Values.decisionGen.unstable.enabled }}
-  decision-gen-unstable (replicaCount={{ .Values.decisionGen.unstable.replicas }})  http://decision-gen-unstable.{{ .Release.Namespace }}.svc:{{ .Values.decisionGen.service.port }}
-    (same image as stable + LOG_LEVEL=DEBUG; no distinct unstable tag)
-  {{- else }}
-  decision-gen-unstable: disabled (set decisionGen.unstable.enabled=true for DEBUG twin)
-  {{- end }}
+    TRAFFIC_POLICY_MODE={{ .Values.decisionGen.trafficPolicyMode }}{{ if eq .Values.decisionGen.trafficPolicyMode "apply" }} (writes ModelFleet.spec.trafficPolicy){{ else if eq .Values.decisionGen.trafficPolicyMode "dry-run" }} (computes trafficPolicy, never writes; see /fleets){{ end }}
 {{- end }}
 {{- if .Values.sloApi.enabled }}
   slo-api (replicaCount={{ .Values.sloApi.replicas }})                  http://slo-api.{{ .Release.Namespace }}.svc:{{ .Values.sloApi.service.port }}
@@ -42,12 +37,16 @@ External dependency NOT managed by this chart:
   If LLMScaler is missing, install llmscaleoperator before expecting it
   to reconcile.
 
+Upgrade notes (from chart <0.4.0):
+  - decisionGen.unstable (the DEBUG twin Deployment/Service) is removed; a values
+    file that still sets it fails to render. Use decisionGen.env LOG_LEVEL=DEBUG.
+  - The ClusterRole gains get/list/watch on modelfleets.routing.modelsphere.dev,
+    plus patch when decisionGen.trafficPolicyMode=apply.
+
 Upgrade notes (from chart <0.3.0):
   - ClusterRole/Binding names are now release-scoped
     ({{ include "llm-slo.decisionGen.clusterRoleName" . }}, not bare "decision-gen").
     Helm replaces the old names as part of the release; Service DNS is unchanged.
-  - decisionGen.unstable.enabled defaults to false (was true). Re-enable if you
-    still need the DEBUG twin Service.
   - Workloads use Release.Namespace (helm -n); the chart no longer creates or
     patches a Namespace resource.
 

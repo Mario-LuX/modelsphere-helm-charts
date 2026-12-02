@@ -16,7 +16,6 @@ DNS is `http://decision-gen.<namespace>.svc:80` for
 | Resource | Notes |
 |---|---|
 | `decision-gen` Deployment/Service/SA | Stable recommendation endpoint |
-| `decision-gen-unstable` (optional) | Same image + `LOG_LEVEL=DEBUG`; off by default |
 | `slo-api` Deployment/Service/SA/Secret | HTTP API for editing SLO specs by route; on by default (`sloApi.enabled`) |
 | CRDs `LLMSLORequirement`, `JobSLORequirement` | Under `inference.modelsphere.dev`; annotated `helm.sh/resource-policy: keep` |
 
@@ -42,13 +41,38 @@ after) upgrading:
 kubectl apply --server-side -f charts/llm-slo-decision-gen/crds/
 ```
 
-## Unstable variant
+## ModelFleet traffic policy
 
-`decisionGen.unstable` mirrors the source repo's
-`config/manager/manager-unstable.yaml`: same image tag as stable, plus
-`LOG_LEVEL=DEBUG`. There is no distinct unstable tag on Docker Hub
-(`4pdosc/llm-scaler-decision-gen` publishes numbered releases only). Default
-is `enabled: false`.
+decision-gen's RBAC is read-only with one exception: it Server-Side Applies
+`ModelFleet.spec.trafficPolicy` (field manager `decision-gen`). The
+ClusterRole grants `get`, `list` and `watch` on
+`modelfleets.routing.modelsphere.dev`, plus `patch` when
+`trafficPolicyMode=apply`, and nothing else in that group (no `update`, no
+`modelfleets/status`, no ModelRoutes). Without the ModelFleet CRD those
+rules grant nothing.
+
+`decisionGen.trafficPolicyMode` is rendered as `TRAFFIC_POLICY_MODE`:
+
+| Value | Behaviour |
+|---|---|
+| `off` | No fleet reads |
+| `dry-run` (default) | Computes the policy and shows it on `/fleets`; never writes |
+| `apply` | Writes `trafficPolicy` on fleets that opt in |
+
+Any other value fails the render. `apply` also requires
+`decisionGen.replicas: 1`: there is no leader election, so a second replica
+would write under the same field manager.
+
+There is no `decision-gen-unstable` variant any more (removed in 0.4.0) for
+the same reason; a values file that still sets `decisionGen.unstable` fails
+to render. For debug logs set `decisionGen.env`:
+
+```yaml
+decisionGen:
+  env:
+    - name: LOG_LEVEL
+      value: DEBUG
+```
 
 ## ClusterRole naming
 

@@ -32,10 +32,12 @@ spec:
             - name: {{ .Values.decisionGen.container.name }}
               containerPort: {{ .Values.decisionGen.container.port }}
               protocol: TCP
-          {{- with .Values.decisionGen.env }}
           env:
+            - name: TRAFFIC_POLICY_MODE
+              value: {{ .Values.decisionGen.trafficPolicyMode | quote }}
+            {{- with .Values.decisionGen.env }}
             {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.decisionGen.probes.liveness.path }}

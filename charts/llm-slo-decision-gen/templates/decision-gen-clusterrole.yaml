@@ -13,7 +13,9 @@ rules:
   # Aligned with operator/config/rbac/rbac.yaml — do not add rules here that
   # decision_gen's code doesn't exercise. pod/service/endpoint/replicaset
   # reads were removed after k8s_state gained placement-based lookups.
-  # Reads SLO definitions; never writes status.
+  # Read-only except, with trafficPolicyMode=apply, one write:
+  # ModelFleet.spec.trafficPolicy (last rule).
+  # Reads SLO definitions; never writes them or their status.
   # Both groups, for the same reason as slo-api's role below: the CRDs are
   # moving from inference.x-k8s.io to inference.modelsphere.dev, clusters are
   # on either side, and a role that names one leaves the workload unable to
@@ -43,4 +45,16 @@ rules:
   - apiGroups: ["disaggregatedset.x-k8s.io"]
     resources: ["disaggregatedsets"]
     verbs: ["get", "list", "watch"]
+  # ModelFleets: read every tick (dry-run and apply), and the one write --
+  # Server-Side Apply of spec.trafficPolicy under field manager
+  # "decision-gen". SSA is a PATCH, so "patch" and never "update"; no
+  # modelfleets/status (autoconfig owns it). "patch" is granted only with
+  # trafficPolicyMode=apply: the mode only changes through a chart upgrade,
+  # which re-renders this role too. Nothing else in routing.modelsphere.dev:
+  # a member's service id comes from the fleet, so ModelRoutes are never
+  # read. Without the ModelFleet CRD this grants nothing and does not fail
+  # the install.
+  - apiGroups: ["routing.modelsphere.dev"]
+    resources: ["modelfleets"]
+    verbs: ["get", "list", "watch"{{ if eq .Values.decisionGen.trafficPolicyMode "apply" }}, "patch"{{ end }}]
 {{- end }}
