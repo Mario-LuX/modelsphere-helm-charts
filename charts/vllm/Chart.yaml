@@ -5,7 +5,7 @@ home: https://github.com/modelsphere/helm-charts
 sources:
   - https://github.com/modelsphere/helm-charts
 type: application
-version: 0.9.12
+version: 0.9.13
 appVersion: "1.0.0"
 
 # CART comes from the single chart in this repo (repository: file://../cart),
@@ -35,7 +35,7 @@ dependencies:
   # (see charts/continuation-gateway/values.yaml). `alias` gives the values key a
   # camelCase name -- a hyphenated one cannot be written as .Values.continuation-gateway.
   - name: continuation-gateway
-    version: 0.1.4
+    version: 0.1.5
     repository: "file://../continuation-gateway"
     alias: continuationGateway
     condition: continuationGateway.enabled
