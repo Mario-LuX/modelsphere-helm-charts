@@ -1,16 +1,11 @@
 # LLM AutoTune — one release brings up the API, the worker, the UI and their
-# datastores. Everything below has a working default except `jwtSecret`, which
-# you must set, and `adminPassword`, without which no account is created.
+# datastores. Everything below has a working default; the secrets are
+# generated on install and kept on upgrade (in the release's Secret).
 #
-#   helm install autotune modelsphere/llm-autotune \
-#     --set jwtSecret=$(openssl rand -hex 32) --set adminPassword=...
+#   helm install autotune deploy/helm/llm-autotune
 #
 # deploy/quickstart.sh installs it next to LLMBench in one command. For a
 # try-out on a cluster without GPUs, add `-f values-demo.yaml` (deploy/demo.sh).
-#
-# Paths named in this chart's comments -- deploy/*, scripts/*, docs/* -- are in
-# the llm-autotune project repository (`home` in Chart.yaml), which is where the
-# chart is maintained and copied here from. They are not paths in this one.
 
 nameOverride: ""
 fullnameOverride: ""
@@ -23,13 +18,14 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# REQUIRED. Sign-in tokens are minted with this, and it also encrypts the
-# kubeconfigs you paste in for GPU clusters — rotating it logs everyone out and
-# makes stored kubeconfigs unreadable.
+# Sign-in tokens are minted with this, and it also encrypts the kubeconfigs
+# you paste in for GPU clusters — rotating it logs everyone out and makes
+# stored kubeconfigs unreadable. Empty = generated once and kept.
 jwtSecret: ""
 
-# The first admin, created only when the users table is empty. Leave the
-# password empty and no account is made; you then create one another way.
+# The first admin, created only when the users table is empty. Empty password
+# = generated once; read it with
+#   kubectl get secret <release>-secrets -o jsonpath='{.data.AUTOTUNE_ADMIN_PASSWORD}' | base64 -d
 adminUsername: admin
 adminPassword: ""
 
@@ -40,12 +36,22 @@ allowSignup: true
 # Both are used to build links handed to other systems, so they must be
 # addresses those systems can reach, not cluster-internal names.
 #   publicApiUrl — how a POLICY CONTAINER on a GPU machine calls home.
-#                  Required for policy campaigns. With gpuCluster.inCluster,
-#                  empty means the API's in-cluster address, which a policy
-#                  running in this cluster can reach.
+#                  A policy on this release's own cluster uses the API's
+#                  Service name instead; one on any other cluster or ssh
+#                  machine needs this, or its campaign fails at start.
 #   publicUiUrl  — how a PERSON's browser reaches the UI.
 publicApiUrl: ""
 publicUiUrl: ""
+
+# Search policies registered on install, each only while no policy has its
+# name (one an admin edits is theirs). Each: name, image, and optionally
+# version (default: the image tag), description, repoUrl, gpusInContainer,
+# needsModel.
+defaultPolicies:
+  - name: random-search
+    image: ghcr.io/modelsphere/llm-autotune-policy-random-search:0.1.1
+    description: Samples the search space at random.
+    repoUrl: https://github.com/modelsphere/llm-autotune-policies
 
 # Browser origins allowed to call the API. "*" is right when the UI is served
 # from this same ingress, which is the default.
@@ -128,7 +134,7 @@ postgresql:
   image: docker.io/library/postgres:16-alpine
   user: autotune
   database: autotune
-  password: autotune           # change it, or use existingSecret below
+  password: ""                 # empty = generated once and kept; or existingSecret below
   existingSecret: ""           # a Secret with key POSTGRES_PASSWORD
   storage:
     # false = an emptyDir: the database is lost when the pod restarts. Right
@@ -145,6 +151,12 @@ externalDatabase:
   asyncUrl: ""                 # postgresql+asyncpg://user:pass@host:5432/db
   syncUrl: ""                  # postgresql+psycopg2://user:pass@host:5432/db
 
+# The model catalog's published index, which Export to model catalog reads to
+# tell a model the catalog already has from a new one. Point it at a mirror on
+# a cluster with no route to GitHub Pages, or set "" to treat every model as
+# new. A catalog server an admin sets on the Settings page replaces it.
+catalogIndexUrl: "https://modelsphere.github.io/model-catalog/index-v2.json"
+
 # The benchmark platform every run is measured by. Point this at your LLMBench
 # deployment. `mock.enabled` (values-mock.yaml) replaces it with a fake for a
 # GPU-free trial.
@@ -157,17 +169,23 @@ llmbench:
   # The service-account key LLMBench was installed with (its
   # secrets.serviceApiKey). See LLMBench's docs/deploying.md.
   apiKey: ""
+  # Or read it from the Secret LLMBench keeps it in, which must be in this
+  # release's namespace: {name: llm-bench, key: SERVICE_API_KEY} for an LLMBench
+  # release named llm-bench. Replaces apiKey.
+  apiKeySecret:
+    name: ""
+    key: SERVICE_API_KEY
   email: ""
   password: ""
   benchmarkSlug: autotune-screen-v1
   # The VictoriaLogs store of the gateway's request logs that replay datasets
   # are collected from (Automatic Tuning > Datasets), as LLMBench's pods reach
-  # it. The default is where the modelsphere install flow puts the
-  # bodylog-victorialogs chart: namespace `llm-route`, next to bodylog itself,
-  # under the Service name that chart pins. Installed anywhere else, only the
-  # namespace changes. Empty = the dataset form asks.
+  # it. The default is where the bodylog-victorialogs chart
+  # (github.com/modelsphere/helm-charts) serves it when installed into the
+  # `logging` namespace, as its README does. Empty = the dataset form asks.
   # LLMBench needs its collector on: datasets.enabled and datasetBuilder.enabled.
-  victoriaLogsUrl: "http://victorialogs.llm-route:9428"
+  # An address an admin sets on the Settings page replaces it.
+  victoriaLogsUrl: "http://victorialogs.logging:9428"
 
 # The GPU cluster runs land on.
 gpuCluster:
@@ -183,9 +201,28 @@ gpuCluster:
   countFreeCards: false
   # Where engine pods go. Empty = this release's namespace.
   namespace: ""
-  # "deployment" = a Deployment + NodePort Service, which works on any cluster.
-  # "custom" = a TuningRun for the autotune operator to reconcile.
-  workloadKind: deployment
+  # "llmservice" = an LLMService per run: llm-operator installs the sglang or
+  #   vllm chart with the run's recipe, exactly as a production deploy does.
+  #   Needs llm-operator on the cluster (the modelsphere stack installs it).
+  # "deployment" (deprecated) = a Deployment + NodePort Service, no operator.
+  # "custom" (deprecated) = a TuningRun for the autotune operator.
+  workloadKind: llmservice
+  # llmservice mode: where the operator pulls the engine charts from. The
+  # stack install passes its own `chartRepo`; credentialsSecret names a Secret
+  # in the run namespace with `username`/`password` for a private repository.
+  engineCharts:
+    repo: https://modelsphere.github.io/helm-charts
+    credentialsSecret: ""
+  # How the benchmark reaches a run: "dns" (it runs in this cluster, as in the
+  # stack install) or "nodeport" (opt-in, from outside the cluster).
+  endpoint: dns
+  # The site's engine-image mirror: an image is pulled as
+  # <imageMirror>/<last path component>, the rule swiss uses for the same
+  # images. Empty = images as the recipe names them.
+  imageMirror: ""
+  # Chart values every run gets, under its own: resources a quota demands,
+  # securityContext. Never part of a tuned config.
+  siteValues: {}
   gpuResource: nvidia.com/gpu
   runtimeClass: nvidia
   # GPU nodes are commonly tainted so that pods with no use for cards keep off
@@ -196,9 +233,17 @@ gpuCluster:
   modelPvc: ""
   modelPvcRoot: ""
   shmSizeMb: 2048
-  # On an empty install, register this cluster as a machine pool automatically
-  # so the first campaign has somewhere to run.
+  # On an empty install, register this cluster on Resources ▸ Clusters, so the
+  # first campaign has somewhere to run. The settings above are its own: a GPU
+  # cluster added later keeps its own (another cluster is reached over a
+  # NodePort and needs publicApiUrl for policies).
   autoRegister: true
+  # Also register one machine over all of its nodes, the scheduler placing
+  # each pod. false = the cluster only; register a pool per GPU type (or
+  # single nodes) from Clusters ▸ Nodes, which a cluster with several needs.
+  autoRegisterMachine: true
+  # The registered cluster's name.
+  name: local
 
 # The k8s operator (optional). With it, a run is a TuningRun the operator
 # reconciles instead of a Deployment the platform manages directly.

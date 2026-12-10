@@ -104,12 +104,18 @@ envFrom:
       name: {{ include "llm-autotune.fullname" . }}-config
   - secretRef:
       name: {{ include "llm-autotune.fullname" . }}-secrets
-{{- with .Values.extraEnv }}
-{{- /* Each entry copied, so the values are never modified, with its value as a
-       string; a valueFrom entry is left alone, except that a null value
-       beside it is dropped (the API refuses an entry carrying both). */}}
+{{- /* Each extraEnv entry copied, so the values are never modified, with its
+       value as a string; a valueFrom entry is left alone, except that a null
+       value beside it is dropped (the API refuses an entry carrying both). */}}
 {{- $env := list }}
-{{- range $raw := . }}
+{{- with .Values.llmbench.apiKeySecret }}
+{{- if .name }}
+{{- /* LLMBench's service key, read from the Secret LLMBench keeps it in, so
+       the two releases share one copy. */}}
+{{- $env = mustAppend $env (dict "name" "AUTOTUNE_LLMBENCH_API_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .name "key" (.key | default "SERVICE_API_KEY")))) }}
+{{- end }}
+{{- end }}
+{{- range $raw := .Values.extraEnv }}
 {{- $e := $raw }}
 {{- if and (kindIs "map" $raw) (hasKey $raw "value") }}
 {{- $e = deepCopy $raw }}
@@ -121,7 +127,8 @@ envFrom:
 {{- end }}
 {{- $env = mustAppend $env $e }}
 {{- end }}
-env: {{- toYaml $env | nindent 2 }}
+{{- with $env }}
+env: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
 

@@ -4,7 +4,7 @@ description: LLM Benchmark Platform - FastAPI backend, Vue frontend, Dramatiq wo
 
 type: application
 
-version: 0.3.0
+version: 0.4.0
 appVersion: "0.3.0"
 home: https://github.com/modelsphere/llm-bench
 sources:
