@@ -37,6 +37,7 @@ Without `--version` the latest release is installed; running the command again u
 | Mode | For | Extra values | What you get |
 |---|---|---|---|
 | Console only | trying the UI, managing users | none | login, users and roles; no models, so Playground and `/v1` are unavailable |
+| Bundled Swiss | fresh install with Swiss managed inside the same release | `--set swiss.enabled=true --set 'swiss.rbac.namespaces={models}'` | Console + Swiss wired via a `ReverseProxy` CR (`<release>-swiss-auth` proxyKey shared automatically) |
 | Existing Swiss | a cluster already running Swiss and the OpenResty gateway | `--values console-values.yaml`, see [Connecting to an existing Swiss](#connecting-to-an-existing-swiss) | the Model Serving pages; the Playground and `/v1` call the models deployed there |
 
 ## Choosing a version
@@ -56,7 +57,7 @@ Builds from `main` need the full version. **Do not use `--devel` to get the "lat
 | Helm runs with cluster-admin rights | all | the chart creates IAM CRDs and a ClusterRole/ClusterRoleBinding (the platform-admin role has `*`, and Kubernetes only lets a user who already holds those rights create it); with Swiss it also creates Roles in other namespaces | `kubectl auth can-i '*' '*' --all-namespaces` prints `yes` |
 | linux/amd64 nodes | all | the image is amd64 only | `kubectl get nodes -L kubernetes.io/arch` |
 | nodes can reach `ghcr.io` | all | the Console image is on GHCR | — |
-| Swiss chart 0.6.0 or later with `auth.proxyKey` on, or Swiss running with `auth.disabled=true` | existing Swiss | Console calls Swiss on behalf of the signed-in user with the proxyKey | see [Find Swiss and the gateway](#1-find-swiss-and-the-gateway) |
+| Swiss chart 0.7.0 or later with `auth.proxyKey` on, or Swiss running with `auth.disabled=true` | existing Swiss | Console calls Swiss on behalf of the signed-in user with the proxyKey; 0.7.0 is also the first chart with catalog schema v2 and the site profile's `schemaVersion`/`writable` | see [Find Swiss and the gateway](#1-find-swiss-and-the-gateway) |
 | a Swiss site profile exists and `cluster.profile.key` is `profile.yaml` (the default) | existing Swiss | Console reads the gateway entrypoint from the profile, and only from the `profile.yaml` key; Swiss creates the profile the first time settings are saved in its UI | same as above |
 
 ## Connecting to an existing Swiss
@@ -92,7 +93,7 @@ kubectl -n modelsphere create secret generic swiss-proxy-key --from-file=proxyKe
 rm proxyKey
 ```
 
-If the second command prints nothing, this Swiss has no proxyKey: upgrade the Swiss chart to 0.6.0 or later, or run it with `auth.disabled=true`.
+If the second command prints nothing, this Swiss has no proxyKey: upgrade the Swiss chart to 0.7.0 or later, or run it with `auth.disabled=true`.
 
 ### 3. Write the values
 
@@ -110,6 +111,7 @@ Write every reference as `namespace/name`.
 | `externalSwiss.url` | `http://<swiss-name>.<swiss-namespace>.svc:<port>/api`; must end in `/api` | — |
 | `externalSwiss.proxyKey.secretName` | `swiss-proxy-key` from step 2; delete the line if Swiss runs with `auth.disabled=true` | — |
 | `externalSwiss.profile` | Swiss's `cluster.profile.configMap` | yes |
+| `platform.inferenceNamespaces` | Production inference namespaces that plugins may inspect, for example `[swiss-deploy]` | — |
 | `playground.gateway.service` | the profile's `route.nginxService` | yes |
 | `playground.gateway.secretRef` | the profile's `route.auth.secretRef`; if it is a bare name, its namespace is **Swiss's namespace**. Delete the line if the profile has no such field | yes |
 | `playground.gateway.configMap` | **leave unset**: Console refuses to start when a profile is also set | — |
@@ -130,6 +132,63 @@ helm upgrade --install console oci://ghcr.io/modelsphere/charts/console \
   --values console-values.yaml \
   --wait --timeout 10m
 ```
+
+## Upgrading from 0.2.x to 0.3.x
+
+Helm installs `crds/` on first install only; `helm upgrade` never installs or updates CRDs. Starting with `0.3.0`, Console routes Swiss through a `ReverseProxy` CR (`iam.theriseunion.io/v1alpha1`) and manages plugins via `Plugin` (`modelsphere.dev/v1alpha1`) and `RoleTemplate` (`iam.theriseunion.io/v1alpha1`) CRDs.
+
+Before upgrading an existing `0.2.x` release (especially one using `externalSwiss` or `swiss.enabled=true`), apply the CRDs from the target chart version first:
+
+```bash
+helm pull oci://ghcr.io/modelsphere/charts/console --version 0.3.1 --untar --untardir /tmp/console-chart
+kubectl apply -f /tmp/console-chart/console/crds/
+rm -rf /tmp/console-chart
+```
+
+(If you install from the `modelsphere` Helm repository, replace `oci://ghcr.io/modelsphere/charts/console` with `modelsphere/console` after `helm repo update`.)
+
+Then run `helm upgrade` as usual. Without the CRD apply step, upgrading an `externalSwiss` or bundled-Swiss release fails with `no matches for kind "ReverseProxy"`.
+
+## Adding models from the Model Library
+
+Read-only catalogs are enough to deploy. **New model**, **Edit model**, **Add variant** and **Catalog settings** need a **writable** catalog: a catalog-server serving schema v2. A static `index.json` catalog stays read-only.
+
+| Your install | Where the writable catalog comes from |
+|---|---|
+| Swiss bundled (`swiss.enabled=true`) | the swiss chart's `catalogServer` (0.7.0+), enabled below |
+| Existing Swiss (`externalSwiss`) | upgrade Swiss to chart 0.7.0, enable its `catalogServer`, or point swissd at any catalog-server it can reach |
+
+```bash
+# The write token: catalog-server reads it from a Secret, and you enter the same
+# value in the site profile below. Keep it out of values files.
+TOKEN=$(openssl rand -hex 24)
+printf -- '- name: console\n  email: console@example.com\n  token: %s\n' "$TOKEN" > tokens.yaml
+kubectl -n modelsphere create secret generic console-catalog-tokens --from-file=tokens.yaml
+rm tokens.yaml
+printf 'Write token: %s\n' "$TOKEN"
+
+helm upgrade --install console oci://ghcr.io/modelsphere/charts/console \
+  --namespace modelsphere \
+  --set swiss.enabled=true --set 'swiss.rbac.namespaces={models}' \
+  --set swiss.catalogServer.enabled=true \
+  --set swiss.catalogServer.tokens.existingSecret=console-catalog-tokens
+```
+
+That runs catalog-server in the release's namespace and serves the catalog at `http://<release>-catalog-server.<namespace>.svc`. Its repository is a PVC, kept across `helm upgrade` and `helm uninstall`; storage, tokens and an optional ingress are the swiss chart's values (`helm show values oci://ghcr.io/modelsphere/charts/swiss --version 0.7.0`).
+
+Then, in Console:
+
+1. **Model Serving → Site Profile**: add a catalog with `schemaVersion: v2`, **Writable** ticked, and the write token printed above. For the release above:
+
+   ```yaml
+   catalogs:
+     - name: local
+       url: http://console-catalog-server.modelsphere.svc
+       schemaVersion: v2
+       writable: true
+   ```
+
+2. **Model Library**: **Set up this catalog** while the catalog is empty, then **New model**. Each change is one commit to the catalog's git repository; see [Deploying models](https://github.com/modelsphere/console/blob/main/web/src/modules/docs/content/en-US/deploy.md#edit-a-catalogs-variants) for editing models and variants.
 
 ## Check and sign in
 
@@ -174,10 +233,12 @@ Every setting is documented in the comments of `values.yaml` (`helm show values 
 | Value | Effect |
 |---|---|
 | `externalSwiss.*` | connects to an existing Swiss, see above |
+| `platform.inferenceNamespaces` | production inference scope published as the `platform.modelsphere.dev/inference-namespaces` capability; the plugin CLI binds it into each consuming plugin's `consumed` values |
 | `playground.gateway.*` | points at an inference gateway directly (without Swiss, use `configMap` + `service`) |
 | `service.type` | how the UI is exposed; `NodePort` by default |
 | `admin.encryptedPassword` | presets the administrator password as a bcrypt hash |
 | `metrics.serviceMonitor.enabled` | scrapes metrics with the Prometheus Operator |
+| `stackManager.enabled` | grants cluster-admin RBAC for Console's in-cluster stack & plugin lifecycle API; `false` by default (enabled automatically by `modelsphere install`) |
 | `auth.jwtSecret` | a signing key shared with Rise Global; generated on first install when empty |
 | `auth.disabled=true` | turns login off; every request runs as the local administrator, see the next section |
 

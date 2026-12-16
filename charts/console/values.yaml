@@ -77,12 +77,12 @@ backends: []
 #   swiss.enabled: true   install it with this release, from the swiss chart
 #   externalSwiss.url     use one installed elsewhere
 #
-# Either way console wires itself to it the same way:
+# Either way console wires itself to it through a ReverseProxy CR:
 #
-#   /api/deploy         proxied to swissd
-#   swissd's login      stays on; console sends swissd's front-proxy key, so only
-#                       console gets in without the password, and swissd takes
-#                       console's user as the caller
+#   /oapis/swiss.modelsphere.dev/v1alpha1/*   proxied to swissd (/api/*)
+#   swissd's login      stays on; the ReverseProxy sends swissd's front-proxy
+#                       key, so only console gets in without the password, and
+#                       swissd takes console's X-Remote-User as the caller
 #   playground.gateway  swissd's site profile, unless playground.gateway names
 #                       something else
 #
@@ -90,14 +90,35 @@ backends: []
 # differently is here. The chart refuses to render without rbac.namespaces, the
 # namespaces holding model releases:
 #   --set swiss.enabled=true --set 'swiss.rbac.namespaces={models}'
+#
+# A writable catalog, so the model library can add and edit models (swiss
+# 0.7.0+): the swiss chart vendors catalog-server; enable it and give it a write
+# token, then name it in the site profile. See "Adding models from the Model
+# Library" in the chart README.
+#   --set swiss.catalogServer.enabled=true \
+#   --set swiss.catalogServer.tokens.existingSecret=console-catalog-tokens
 swiss:
   enabled: false
   auth:
+    # Console renders the bundled Swiss auth Secret so the generated proxyKey is
+    # shared atomically with the Swiss ReverseProxy CR on fresh installs (and
+    # reused via lookup on upgrades). Set create: true only if you want the
+    # swiss subchart to own the Secret instead.
+    create: false
     proxyKey: true
+  reverseProxy:
+    enabled: true
+    # Optional explicit proxyKey override for offline rendering (helm template)
+    # when swiss.auth.existingSecret is used.
+    proxyKey: ""
 
 # A swissd installed elsewhere, with swiss.enabled off.
 #
 #   url       its API: http://<service>.<namespace>.svc:<port>/api
+#   reverseProxy.enabled
+#             renders a ReverseProxy CR in this release's namespace targeting
+#             externalSwiss.url. Set false if the external swiss release already
+#             manages its own ReverseProxy CR.
 #   proxyKey  a Secret in THIS release's namespace holding the swissd's front-proxy
 #             key (swiss chart auth.proxyKey, 0.6.0+). A Secret cannot be read
 #             across namespaces, so copy it from swissd's auth Secret:
@@ -109,10 +130,21 @@ swiss:
 #             the swiss chart's is <swiss-release>-profile in its namespace.
 externalSwiss:
   url: ""
+  reverseProxy:
+    enabled: true
   proxyKey:
     secretName: ""
     key: proxyKey
+    # Optional plaintext override for offline rendering (helm template / GitOps
+    # where lookup is disabled). Prefer secretName on live clusters.
+    value: ""
   profile: ""
+
+# Platform defaults consumed by plugin packages that declare host requirements.
+# Swiss connection details remain in externalSwiss; inferenceNamespaces defines
+# the production inference scope granted to those plugins.
+platform:
+  inferenceNamespaces: [swiss-deploy]
 
 # An existing inference gateway, resolved from the cluster instead of named
 # here: console reads the entrypoint Service, the route to talk to and the key
@@ -159,6 +191,14 @@ playground:
 # not recorded on the keys.
 router:
   enabled: true
+  # Prepare this site for migration after upgrading all Console replicas.
+  # Remove legacy keys and use the Key migration API to retire the shared backend.
+  selfAPIKeysSite: ""
+  # Enable Fleet access management for one namespace and gateway on this cluster.
+  # site: site-a, namespace: models, gatewayNamespace: higress-system
+  # gatewayURL is the trusted Higress origin, publicBaseURL is Console's public /v1.
+  # Restrict the protected gateway's inference ports to Console at the site.
+  fleetAccess: {}
   # Largest /v1 request body accepted, in bytes. The body is read whole to check
   # which model it asks for. Empty means 16 MiB.
   maxBodyBytes: ""
@@ -186,6 +226,40 @@ backendSecrets: {}
 # plus read on the gateway's ConfigMaps and key Secret when one is configured.
 rbac:
   create: true
+
+# In-cluster stack & plugin lifecycle execution (Helm releases and Plugin CRs
+# managed through Console's admin API). Disabled by default so ordinary Helm
+# installs keep minimal RBAC; `modelsphere install` enables it automatically.
+stackManager:
+  enabled: false
+
+# Built-in ChartMuseum for hosting open-source ModelSphere charts and uploaded
+# enterprise plugins (e.g. NorthStar / Canary) inside the cluster.
+chartmuseum:
+  enabled: true
+  image:
+    repository: ghcr.io/helm/chartmuseum
+    tag: v0.16.2
+    pullPolicy: IfNotPresent
+  # Optional image containing pre-packaged /charts/*.tgz (built from deploy/chartmuseum/Dockerfile).
+  # When set with persistence.enabled, an initContainer incrementally seeds missing charts
+  # without overwriting runtime-uploaded commercial plugins.
+  seedImage: ""
+  service:
+    type: ClusterIP
+    port: 8080
+  persistence:
+    enabled: false
+    storageClass: ""
+    size: 5Gi
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
 
 resources: {}
 nodeSelector: {}

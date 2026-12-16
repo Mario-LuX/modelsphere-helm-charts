@@ -219,6 +219,30 @@ spec:
                 description: appliedHash is a digest over status.chart and the merged
                   layers.
                 type: string
+              applyFailures:
+                description: |-
+                  applyFailures counts requeueing failures for one generation and
+                  force-conflicts annotation value. The controller stops retrying when
+                  count reaches DefaultApplyFailureLimit (5). A new generation or a change
+                  to that annotation starts a new count. Cleared on a successful apply.
+                properties:
+                  count:
+                    description: |-
+                      count is how many requeueing failures are recorded for generation and
+                      forceConflicts.
+                    format: int32
+                    type: integer
+                  forceConflicts:
+                    description: |-
+                      forceConflicts is the serving.modelsphere.dev/force-conflicts value this
+                      count belongs to. Empty when the annotation is unset.
+                    type: string
+                  generation:
+                    description: generation is the metadata.generation this count
+                      belongs to.
+                    format: int64
+                    type: integer
+                type: object
               chart:
                 description: |-
                   chart is the chart name and the exact version spec.chart.version
